@@ -178,9 +178,10 @@ if result is not None:
         st.write("No city source could be verified for this answer.")
 
     st.subheader("What now?")
+    unsupported = card.override_reason == "unsupported project type"
     next_action = (
         "Confirm with SDCI before you start."
-        if card.override_reason else card.next_action
+        if card.override_reason and not unsupported else card.next_action
     )
     st.write(next_action)
     if project.strip().lower() == "fence" and card.verdict in (NEEDED, CHECK):
@@ -212,10 +213,15 @@ if result is not None:
                     f"  > “{v.claim.quote}”\n"
                     f"  Source: {link} · {date_label} · {v.source.mode if v.source else ''}"
                 )
+        elif unsupported:
+            st.info("This tool doesn't check this project type yet.")
         else:
             st.info("No verified claim survived. Showing the code's refusal verdict above.")
-        st.write("Queries:")
-        st.write(result.get("queries", []))
+        if unsupported:
+            st.write("No search was needed — this tool only covers fences and decks.")
+        else:
+            st.write("Queries:")
+            st.write(result.get("queries", []))
         for s in result.get("sources", []):
             link = (
                 f"[{_descriptive_link_text(s.url)}]({s.url})"
