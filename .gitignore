@@ -7,3 +7,4 @@ __pycache__/
 .DS_Store
 fixtures/
 .pytest_cache/
+seattle-permit-check-submission-and-slides.md
