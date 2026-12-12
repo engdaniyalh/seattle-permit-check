@@ -1,0 +1,116 @@
+"""Streamlit UI only. All logic lives in pipeline.py and rules.py.
+
+Pipeline runs only on button click. Result is kept in st.session_state so it
+survives reruns triggered by other widgets (e.g. opening the expander).
+
+The demo-preset selector lives OUTSIDE the form and writes into the form
+widgets' own session_state keys via on_change. (Streamlit gotcha: a widget's
+`value=` argument is only honored on its first render; after that the widget
+owns its state via its `key`, so presets must be applied through session_state
++ on_change, not by recomputing `value=` on every rerun.)
+"""
+import time
+
+import streamlit as st
+from dotenv import load_dotenv
+
+from pipeline import Request, run
+from rules import CHECK, NEEDED, NO_PERMIT
+
+load_dotenv()
+
+st.set_page_config(page_title="Seattle Permit Check", page_icon="\U0001F3D7️")
+st.title("Seattle Permit Check")
+st.caption("Does my fence or deck need a permit? Checked against seattle.gov.")
+
+VERDICT_STYLE = {
+    NO_PERMIT: ("green", "Usually no permit"),
+    NEEDED: ("red", "Permit needed"),
+    CHECK: ("orange", "Check with the city"),
+}
+
+DEMO_PRESETS = {
+    "Fence, 6 ft, not critical area (expect: usually no permit)": ("fence", "6 ft", "no"),
+    "Deck, 30 in above ground (expect: permit needed)": ("deck", "30 in above ground", "no"),
+    "Fence, 6 ft, area unknown (expect: check with the city)": ("fence", "6 ft", "not sure"),
+    "Build a helipad (expect: check, no invented claim)": ("helipad", "n/a", "no"),
+}
+
+if "result" not in st.session_state:
+    st.session_state.result = None
+if "field_project" not in st.session_state:
+    st.session_state.field_project = "fence"
+    st.session_state.field_size = ""
+    st.session_state.field_area = "no"
+
+
+def _apply_preset() -> None:
+    choice = st.session_state.preset_choice
+    if choice != "(custom)":
+        p, s, a = DEMO_PRESETS[choice]
+        st.session_state.field_project = p
+        st.session_state.field_size = s
+        st.session_state.field_area = a
+
+
+st.selectbox(
+    "One-click demo input", ["(custom)"] + list(DEMO_PRESETS),
+    key="preset_choice", on_change=_apply_preset,
+)
+
+with st.form("input_form"):
+    project = st.text_input("Project type (fence or deck)", key="field_project")
+    size = st.text_input("Size (feet or inches)", key="field_size")
+    area_answer = st.selectbox(
+        "In an environmentally critical or flood-prone area?",
+        ["no", "yes", "not sure"], key="field_area",
+    )
+    submitted = st.form_submit_button("Check")
+
+if submitted:
+    req = Request(project=project.strip(), size=size.strip(), area_answer=area_answer)
+    stage = st.empty()
+    stage.write("Stage: searching seattle.gov...")
+    start = time.time()
+    result = run(req)
+    result["elapsed_s"] = time.time() - start
+    stage.empty()
+    st.session_state.result = result
+
+result = st.session_state.result
+if result is not None:
+    card = result["card"]
+
+    st.caption(f"{result['elapsed_s']:.1f}s total" + (" — cached" if result.get("origin") == "cached" else ""))
+
+    color, label = VERDICT_STYLE.get(card.verdict, ("gray", card.verdict))
+    st.markdown(f"## :{color}[{label}]")
+    st.write(card.next_action)
+    if card.override_reason:
+        st.caption(f"Code override: {card.override_reason}")
+
+    verified = [v for v in card.claims if v.verified]
+    if verified:
+        st.subheader("Checks")
+        for v in verified:
+            date_label = f"{v.source.date} ({v.source.date_type})" if v.source and v.source.date else "undated"
+            url = v.source.url if v.source else ""
+            link = f"[{url}]({url})" if url.startswith("https://") else (url or "(no source)")
+            st.markdown(
+                f"- **{v.claim.text}**\n"
+                f"  > “{v.claim.quote}”\n"
+                f"  Source: {link} · {date_label} · {v.source.mode if v.source else ''}"
+            )
+    else:
+        st.info("No verified claim survived. Showing the code's refusal verdict above.")
+
+    with st.expander("Queries and raw results"):
+        st.write(result.get("queries", []))
+        for s in result.get("sources", []):
+            link = f"[{s.url}]({s.url})" if s.url.startswith("https://") else s.url
+            st.markdown(f"**{s.id}** {link} — {s.mode}, {s.date_type}")
+
+    st.caption("Decision support only. Confirm with SDCI.")
+
+st.divider()
+st.caption("Built for Seattle Build Day, track: City Hall Decoded.")
