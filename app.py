@@ -41,10 +41,19 @@ st.title("Seattle Permit Check")
 st.caption("Does my fence or deck need a permit? Checked against seattle.gov.")
 
 VERDICT_STYLE = {
-    NO_PERMIT: ("green", "Usually no permit"),
-    NEEDED: ("red", "Permit needed"),
-    CHECK: ("orange", "Check with the city"),
+    NO_PERMIT: ("green", "✅", "Usually no permit"),
+    NEEDED: ("red", "⛔", "Permit needed"),
+    CHECK: ("orange", "⚠️", "Check with the city"),
 }
+
+
+def _descriptive_link_text(url: str) -> str:
+    """Short, descriptive link text instead of a raw URL (screen readers read
+    a raw URL character by character)."""
+    path = url.split("seattle.gov", 1)[-1].strip("/")
+    last_segment = path.rsplit("/", 1)[-1] or "page"
+    words = last_segment.replace("-", " ").replace("_", " ")
+    return f"seattle.gov: {words}" if words else "seattle.gov"
 
 DEMO_PRESETS = {
     "Fence, 6 ft, not critical area (expect: usually no permit)": ("fence", "6 ft", "no"),
@@ -101,8 +110,8 @@ if result is not None:
     cache_note = f" — cached ({result['cached_at']})" if result.get("origin") == "cached" and result.get("cached_at") else ""
     st.caption(f"{result['elapsed_s']:.1f}s total" + cache_note)
 
-    color, label = VERDICT_STYLE.get(card.verdict, ("gray", card.verdict))
-    st.markdown(f"## :{color}[{label}]")
+    color, icon, label = VERDICT_STYLE.get(card.verdict, ("gray", "❔", card.verdict))
+    st.markdown(f"## {icon} :{color}[{label}]")
     st.write(card.next_action)
     if card.override_reason:
         st.caption(f"Code override: {card.override_reason}")
@@ -113,7 +122,7 @@ if result is not None:
         for v in verified:
             date_label = f"{v.source.date} ({v.source.date_type})" if v.source and v.source.date else "undated"
             url = v.source.url if v.source else ""
-            link = f"[{url}]({url})" if url.startswith("https://") else (url or "(no source)")
+            link = f"[{_descriptive_link_text(url)}]({url})" if url.startswith("https://") else (url or "(no source)")
             st.markdown(
                 f"- **{v.claim.text}**\n"
                 f"  > “{v.claim.quote}”\n"
@@ -127,7 +136,7 @@ if result is not None:
     with st.expander("Queries and raw results"):
         st.write(result.get("queries", []))
         for s in result.get("sources", []):
-            link = f"[{s.url}]({s.url})" if s.url.startswith("https://") else s.url
+            link = f"[{_descriptive_link_text(s.url)}]({s.url})" if s.url.startswith("https://") else s.url
             st.markdown(f"**{s.id}** {link} — {s.mode}, {s.date_type}")
 
     st.caption("Decision support only. Confirm with SDCI.")
