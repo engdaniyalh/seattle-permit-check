@@ -18,29 +18,38 @@ from rules import Card, Claim, Source, VerifiedClaim
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 
-def _key(project: str, size: str, area_answer: str) -> str:
-    normalized = f"{project.strip().lower()}|{size.strip().lower()}|{area_answer.strip().lower()}"
+def _key(project: str, size: str, area_answer: str, elevated_answer: str) -> str:
+    normalized = (
+        f"{project.strip().lower()}|{size.strip().lower()}|"
+        f"{area_answer.strip().lower()}|{elevated_answer.strip().lower()}"
+    )
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
-def save(project: str, size: str, area_answer: str, card: Card, sources: list[Source], queries: list[str]) -> None:
+def save(
+    project: str, size: str, area_answer: str, elevated_answer: str,
+    card: Card, sources: list[Source], queries: list[str],
+) -> None:
     FIXTURES_DIR.mkdir(exist_ok=True)
     now = datetime.now(timezone.utc)
     payload = {
-        "request": {"project": project, "size": size, "area_answer": area_answer},
+        "request": {
+            "project": project, "size": size,
+            "area_answer": area_answer, "elevated_answer": elevated_answer,
+        },
         "card": asdict(card),
         "sources": [asdict(s) for s in sources],
         "queries": queries,
         "saved_at": now.isoformat(),
         "saved_date": now.date().isoformat(),
     }
-    path = FIXTURES_DIR / f"{_key(project, size, area_answer)}.json"
+    path = FIXTURES_DIR / f"{_key(project, size, area_answer, elevated_answer)}.json"
     path.write_text(json.dumps(payload, indent=2))
 
 
-def load_if_today(project: str, size: str, area_answer: str) -> dict | None:
+def load_if_today(project: str, size: str, area_answer: str, elevated_answer: str) -> dict | None:
     """Replay a saved run only if it was saved on today's date (UTC)."""
-    path = FIXTURES_DIR / f"{_key(project, size, area_answer)}.json"
+    path = FIXTURES_DIR / f"{_key(project, size, area_answer, elevated_answer)}.json"
     if not path.exists():
         return None
     payload = json.loads(path.read_text())

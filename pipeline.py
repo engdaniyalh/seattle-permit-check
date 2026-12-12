@@ -37,6 +37,7 @@ class Request:
     project: str  # "fence" | "deck"
     size: str  # free text, e.g. "6 ft" or "30 in"
     area_answer: str  # "yes" | "no" | "not sure"
+    elevated_answer: str  # "yes" | "no" | "not sure" -- roof / over-story / retaining wall / bulkhead
 
 
 def _hostname(url: str) -> str:
@@ -157,7 +158,9 @@ def _user_prompt(req: Request, sources: list[Source]) -> str:
     sources_block = "\n\n".join(blocks) if blocks else "(no sources retrieved)"
     return (
         f"Project: {req.project}\nSize: {req.size}\n"
-        f"Environmentally critical or flood-prone area? {req.area_answer}\n\n"
+        f"Environmentally critical or flood-prone area? {req.area_answer}\n"
+        f"On a roof, over a basement or other story, or on a retaining wall "
+        f"or bulkhead? {req.elevated_answer}\n\n"
         f"Sources:\n{sources_block}"
     )
 
@@ -240,12 +243,12 @@ def run(req: Request) -> dict:
                 "queries": queries,
             }
 
-        card = decide(proposal, sources_by_id, req.area_answer, project, req.size)
-        cache.save(req.project, req.size, req.area_answer, card, sources, queries)
+        card = decide(proposal, sources_by_id, req.area_answer, project, req.size, req.elevated_answer)
+        cache.save(req.project, req.size, req.area_answer, req.elevated_answer, card, sources, queries)
         return {"card": card, "sources": sources, "origin": "live", "queries": queries}
 
     except Exception:  # Tavily or Claude error: never let a traceback reach the UI.
-        cached = cache.load_if_today(req.project, req.size, req.area_answer)
+        cached = cache.load_if_today(req.project, req.size, req.area_answer, req.elevated_answer)
         if cached is not None:
             return cached
         return {

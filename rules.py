@@ -115,17 +115,30 @@ _SIZE_RE = re.compile(
 _UNIT_TO_FT = {"feet": "ft", "foot": "ft", "ft": "ft", "'": "ft",
                "inches": "in", "inch": "in", "in": "in", '"': "in"}
 
+# Dimension pairs ("10 x 12 ft") and negative sizes ("-3 ft") are ambiguous,
+# not a single linear size -> always unparseable, never guessed at.
+_DIM_SEPARATOR = re.compile(r"\d\s*(?:x|×|by)\s*\d", re.IGNORECASE)
+_NEGATIVE = re.compile(r"-\s*\d")
+
 
 def parse_size(size: str) -> tuple[float, str] | None:
-    """Parse a free-text size into (value, 'ft'|'in'). None if unparseable."""
-    m = _SIZE_RE.search(size or "")
-    if not m:
+    """Parse a free-text size into (value, 'ft'|'in'). None if unparseable or
+    ambiguous: no number+unit, more than one number+unit (e.g. "5 ft 6 in"),
+    a dimension pair ("10 x 12 ft"), a negative value, or zero."""
+    text = size or ""
+    if _DIM_SEPARATOR.search(text) or _NEGATIVE.search(text):
         return None
+    matches = _SIZE_RE.findall(text)
+    if len(matches) != 1:
+        return None
+    value_str, unit_str = matches[0]
     try:
-        value = float(m.group(1))
+        value = float(value_str)
     except ValueError:
         return None
-    return value, _UNIT_TO_FT[m.group(2).lower()]
+    if value <= 0:
+        return None
+    return value, _UNIT_TO_FT[unit_str.lower()]
 
 
 def _exceeds_size_threshold(project: str, size: str) -> bool:
@@ -143,7 +156,14 @@ def _exceeds_size_threshold(project: str, size: str) -> bool:
     return True  # unknown project type: treat as exceeding, caution wins
 
 
-def decide(proposal: Proposal, sources: dict[str, Source], area_answer: str, project: str, size: str) -> Card:
+def decide(
+    proposal: Proposal,
+    sources: dict[str, Source],
+    area_answer: str,
+    project: str,
+    size: str,
+    elevated_answer: str,
+) -> Card:
     """Apply the rules in order. Never less cautious than the model's proposal."""
     # A model verdict outside the allowed list is treated as the most cautious
     # value immediately, before anything else runs.
@@ -170,6 +190,12 @@ def decide(proposal: Proposal, sources: dict[str, Source], area_answer: str, pro
     if verdict == NO_PERMIT and area_answer in ("yes", "not sure"):
         verdict = CHECK
         override_reason = "environmentally critical / flood-prone area answer requires a city check"
+
+    # Rule 3b (elevated): on a roof, over a basement/other story, or on a
+    # retaining wall or bulkhead -- "yes" or "not sure" forces a city check.
+    if verdict == NO_PERMIT and elevated_answer in ("yes", "not sure"):
+        verdict = CHECK
+        override_reason = "roof, over-story, or retaining wall / bulkhead placement requires a city check"
 
     # Rule 3 (exemption): the TOP surviving claim must carry the exemption, from a
     # seattle.gov source that names the project, with a quote containing one of the

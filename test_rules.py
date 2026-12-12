@@ -1,5 +1,5 @@
 """Tests for rules.py. No network. Run: uv run pytest test_rules.py -q"""
-from rules import CHECK, NEEDED, NO_PERMIT, Claim, Proposal, Source, decide
+from rules import CHECK, NEEDED, NO_PERMIT, Claim, Proposal, Source, decide, parse_size
 
 # Two real chunks as Tavily actually returns them (captured live this session,
 # literal " [...] " marker), including the real curly apostrophes.
@@ -49,8 +49,8 @@ def _proposal(verdict, quote, states_exemption=True, supported=True):
     )
 
 
-def _decide(proposal, area_answer="no", project="fence", size="6 ft", sources=None):
-    return decide(proposal, sources or SOURCES, area_answer, project, size)
+def _decide(proposal, area_answer="no", project="fence", size="6 ft", sources=None, elevated_answer="no"):
+    return decide(proposal, sources or SOURCES, area_answer, project, size, elevated_answer)
 
 
 # --- quote verification -----------------------------------------------------
@@ -148,6 +148,44 @@ def test_unparseable_size_forces_check():
     assert "size" in card.override_reason
 
 
+# --- ambiguous size strings (parse_size and decide) --------------------------
+
+def test_parse_size_zero_is_none():
+    assert parse_size("0") is None
+
+
+def test_parse_size_negative_is_none():
+    assert parse_size("-3 ft") is None
+
+
+def test_parse_size_compound_feet_and_inches_is_none():
+    assert parse_size("5 ft 6 in") is None
+
+
+def test_parse_size_dimension_pair_is_none():
+    assert parse_size("10 x 12 ft") is None
+
+
+def test_size_zero_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), size="0")
+    assert card.verdict == CHECK
+
+
+def test_size_negative_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), size="-3 ft")
+    assert card.verdict == CHECK
+
+
+def test_size_compound_feet_and_inches_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), size="5 ft 6 in")
+    assert card.verdict == CHECK
+
+
+def test_size_dimension_pair_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), size="10 x 12 ft")
+    assert card.verdict == CHECK
+
+
 # --- area answer -----------------------------------------------------
 
 def test_area_yes_forces_check():
@@ -159,6 +197,32 @@ def test_area_yes_forces_check():
 def test_area_not_sure_forces_check():
     card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), area_answer="not sure")
     assert card.verdict == CHECK
+
+
+# --- elevated answer (roof / over-story / retaining wall or bulkhead) -------
+
+def test_elevated_yes_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), elevated_answer="yes")
+    assert card.verdict == CHECK
+    assert "roof" in card.override_reason or "retaining wall" in card.override_reason
+
+
+def test_elevated_not_sure_forces_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), elevated_answer="not sure")
+    assert card.verdict == CHECK
+
+
+def test_deck_12in_on_a_roof_forces_check():
+    """A 12 in deck is under the 18 in size threshold and would otherwise pass,
+    but being on a roof must still force CHECK WITH THE CITY."""
+    p = _proposal(NO_PERMIT, DECK_EXEMPTION_QUOTE)
+    card = _decide(p, project="deck", size="12 in", sources=DECK_SOURCES, elevated_answer="yes")
+    assert card.verdict == CHECK
+
+
+def test_elevated_no_does_not_force_check():
+    card = _decide(_proposal(NO_PERMIT, EXEMPTION_QUOTE), elevated_answer="no")
+    assert card.verdict == NO_PERMIT
 
 
 # --- top-claim exemption rule -----------------------------------------------------

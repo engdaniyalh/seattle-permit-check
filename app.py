@@ -56,10 +56,11 @@ def _descriptive_link_text(url: str) -> str:
     return f"seattle.gov: {words}" if words else "seattle.gov"
 
 DEMO_PRESETS = {
-    "Fence, 6 ft, not critical area (expect: usually no permit)": ("fence", "6 ft", "no"),
-    "Deck, 30 in above ground (expect: permit needed)": ("deck", "30 in above ground", "no"),
-    "Fence, 6 ft, area unknown (expect: check with the city)": ("fence", "6 ft", "not sure"),
-    "Build a helipad (expect: check, no invented claim)": ("helipad", "n/a", "no"),
+    "Fence, 6 ft, not critical area (expect: usually no permit)": ("fence", "6 ft", "no", "no"),
+    "Deck, 30 in above ground (expect: permit needed)": ("deck", "30 in above ground", "no", "no"),
+    "Fence, 6 ft, area unknown (expect: check with the city)": ("fence", "6 ft", "not sure", "no"),
+    "Deck, 12 in, on a roof (elevated placement overrides size)": ("deck", "12 in", "no", "yes"),
+    "Build a helipad (expect: check, no invented claim)": ("helipad", "n/a", "no", "no"),
 }
 
 if "result" not in st.session_state:
@@ -68,15 +69,17 @@ if "field_project" not in st.session_state:
     st.session_state.field_project = "fence"
     st.session_state.field_size = ""
     st.session_state.field_area = "no"
+    st.session_state.field_elevated = "no"
 
 
 def _apply_preset() -> None:
     choice = st.session_state.preset_choice
     if choice != "(custom)":
-        p, s, a = DEMO_PRESETS[choice]
+        p, s, a, e = DEMO_PRESETS[choice]
         st.session_state.field_project = p
         st.session_state.field_size = s
         st.session_state.field_area = a
+        st.session_state.field_elevated = e
 
 
 st.selectbox(
@@ -91,10 +94,18 @@ with st.form("input_form"):
         "In an environmentally critical or flood-prone area?",
         ["no", "yes", "not sure"], key="field_area",
     )
+    elevated_answer = st.selectbox(
+        "Is it on a roof, over a basement or other story, or on a retaining "
+        "wall or bulkhead?",
+        ["no", "yes", "not sure"], key="field_elevated",
+    )
     submitted = st.form_submit_button("Check")
 
 if submitted:
-    req = Request(project=project.strip(), size=size.strip(), area_answer=area_answer)
+    req = Request(
+        project=project.strip(), size=size.strip(),
+        area_answer=area_answer, elevated_answer=elevated_answer,
+    )
     stage = st.empty()
     stage.write("Stage: searching seattle.gov...")
     start = time.time()
