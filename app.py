@@ -10,14 +10,31 @@ owns its state via its `key`, so presets must be applied through session_state
 + on_change, not by recomputing `value=` on every rerun.)
 """
 import time
+from datetime import datetime, timezone
 
 import streamlit as st
+from dateutil import parser as dateparser
 from dotenv import load_dotenv
 
 from pipeline import Request, run
 from rules import CHECK, NEEDED, NO_PERMIT
 
 load_dotenv()
+
+STALE_YEARS = 2
+
+
+def _is_stale(date_str: str | None) -> bool:
+    if not date_str:
+        return False
+    try:
+        parsed = dateparser.parse(date_str)
+    except (ValueError, OverflowError):
+        return False
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    age_days = (datetime.now(timezone.utc) - parsed).days
+    return age_days > STALE_YEARS * 365
 
 st.set_page_config(page_title="Seattle Permit Check", page_icon="\U0001F3D7️")
 st.title("Seattle Permit Check")
@@ -81,7 +98,8 @@ result = st.session_state.result
 if result is not None:
     card = result["card"]
 
-    st.caption(f"{result['elapsed_s']:.1f}s total" + (" — cached" if result.get("origin") == "cached" else ""))
+    cache_note = f" — cached ({result['cached_at']})" if result.get("origin") == "cached" and result.get("cached_at") else ""
+    st.caption(f"{result['elapsed_s']:.1f}s total" + cache_note)
 
     color, label = VERDICT_STYLE.get(card.verdict, ("gray", card.verdict))
     st.markdown(f"## :{color}[{label}]")
@@ -101,6 +119,8 @@ if result is not None:
                 f"  > “{v.claim.quote}”\n"
                 f"  Source: {link} · {date_label} · {v.source.mode if v.source else ''}"
             )
+            if v.source and _is_stale(v.source.date):
+                st.warning(f"This source is dated more than {STALE_YEARS} years ago — information may be outdated.")
     else:
         st.info("No verified claim survived. Showing the code's refusal verdict above.")
 

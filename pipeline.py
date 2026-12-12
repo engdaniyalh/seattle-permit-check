@@ -14,7 +14,10 @@ from urllib.parse import urlparse
 from anthropic import Anthropic
 from tavily import TavilyClient
 
-from rules import Card, Claim, Proposal, Source, decide
+import cache
+from rules import CHECK, Card, Claim, Proposal, Source, decide
+
+CLAUDE_TIMEOUT_S = 20.0
 
 MODEL = "claude-sonnet-5-5"
 ALLOWED_DOMAINS = ["seattle.gov"]
@@ -92,17 +95,18 @@ def pick_date(text: str, published_date: str | None) -> tuple[str | None, str]:
     return None, "undated"
 
 
-def extract(client: TavilyClient, ranked: list[dict]) -> list[Source]:
+def extract(client: TavilyClient, ranked: list[dict], project: str, size: str) -> list[Source]:
     """Extract top 3. On failure, fall back to search snippets, labeled 'snippet'."""
     top = ranked[:3]
     urls = [r["url"] for r in top]
     by_url = {r["url"]: r for r in top}
     sources: list[Source] = []
     extracted_by_url: dict[str, str] = {}
+    extract_query = f"{project} permit requirements {size}".strip()
 
     if urls:
         try:
-            res = client.extract(urls=urls, extract_depth="basic", query="permit requirements", timeout=4.0)
+            res = client.extract(urls=urls, extract_depth="basic", query=extract_query, timeout=4.0)
             for item in res.get("results", []):
                 extracted_by_url[item["url"]] = item.get("raw_content", "")
         except Exception:
@@ -170,6 +174,8 @@ def synthesize(client: Anthropic, req: Request, sources: list[Source]) -> Propos
         msg = client.messages.create(
             model=MODEL,
             max_tokens=4096,
+            timeout=CLAUDE_TIMEOUT_S,
+            output_config={"effort": "low"},
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_prompt}],
         )
@@ -199,9 +205,15 @@ def synthesize(client: Anthropic, req: Request, sources: list[Source]) -> Propos
 
 
 def run(req: Request) -> dict:
-    """Full pipeline. Returns {"card": Card, "sources": [...], "origin": "live"} or a refusal dict."""
-    if req.project.lower() not in SUPPORTED_PROJECTS:
-        from rules import CHECK
+    """Full pipeline. Returns {"card": Card, "sources": [...], "origin": "live"|"cached"}.
+
+    On a Tavily or Claude error: replay today's saved fixture for this exact
+    input if one exists (labeled "cached"), else return a CHECK card. No
+    traceback is ever surfaced to the caller. A card produced by this error
+    path is never itself saved as a fixture.
+    """
+    project = req.project.lower()
+    if project not in SUPPORTED_PROJECTS:
         return {
             "card": Card(CHECK, "Call SDCI; this tool only covers fences and decks.", [], "unsupported project type"),
             "sources": [],
@@ -209,24 +221,36 @@ def run(req: Request) -> dict:
             "queries": [],
         }
 
-    tavily = TavilyClient()
-    anthropic_client = Anthropic()
-    queries = angles(req.project)
+    try:
+        tavily = TavilyClient()
+        anthropic_client = Anthropic()
+        queries = angles(req.project)
 
-    results = search(tavily, queries)
-    ranked = rank_and_dedupe(results, req.project)
-    sources = extract(tavily, ranked)
-    sources_by_id = {s.id: s for s in sources}
+        results = search(tavily, queries)
+        ranked = rank_and_dedupe(results, req.project)
+        sources = extract(tavily, ranked, project, req.size)
+        sources_by_id = {s.id: s for s in sources}
 
-    proposal = synthesize(anthropic_client, req, sources)
-    if proposal is None:
-        from rules import CHECK
+        proposal = synthesize(anthropic_client, req, sources)
+        if proposal is None:
+            return {
+                "card": Card(CHECK, "Call Seattle SDCI or use their online permit lookup.", [], "no valid model response"),
+                "sources": sources,
+                "origin": "live",
+                "queries": queries,
+            }
+
+        card = decide(proposal, sources_by_id, req.area_answer, project, req.size)
+        cache.save(req.project, req.size, req.area_answer, card, sources, queries)
+        return {"card": card, "sources": sources, "origin": "live", "queries": queries}
+
+    except Exception:  # Tavily or Claude error: never let a traceback reach the UI.
+        cached = cache.load_if_today(req.project, req.size, req.area_answer)
+        if cached is not None:
+            return cached
         return {
-            "card": Card(CHECK, "Call Seattle SDCI or use their online permit lookup.", [], "no valid model response"),
-            "sources": sources,
+            "card": Card(CHECK, "Call Seattle SDCI or use their online permit lookup.", [], "live lookup failed and no cached run from today was found"),
+            "sources": [],
             "origin": "live",
-            "queries": queries,
+            "queries": [],
         }
-
-    card = decide(proposal, sources_by_id, req.area_answer)
-    return {"card": card, "sources": sources, "origin": "live", "queries": queries}
