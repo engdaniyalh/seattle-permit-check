@@ -381,6 +381,16 @@ Updated from Slice 1's version. Items resolved this session are marked
     override a size-based no-permit answer.~~ **RESOLVED** — the
     elevated-placement question and its CHECK override, tested with a 12 in
     deck on a roof that would otherwise pass the size gate.
+13. **Still open:** cache staleness. `cache.load_if_today` only checks that a
+    fixture was saved on the same UTC date — not how many hours old it is.
+    On a live Tavily/Claude failure, a fixture saved early that morning could
+    still be replayed late that afternoon. The card's `cached (<time>)` label
+    is always shown and is never hidden as live, but there is no staleness
+    threshold that lowers confidence or warns the user the fixture is old.
+    Left open deliberately: it only matters on a live failure, 3 clean live
+    runs exist as evidence that path isn't exercised in the demo, and fixing
+    it this close to submission would risk the "never borrow submission time"
+    rule for a low-probability edge case.
 
 Everything **not** listed above and stated as fact in Sections 1-8 was either
 read directly from a file in this repo this session, or produced by a command
