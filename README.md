@@ -1,85 +1,77 @@
-# Tavily Agent Starter
+# Seattle Permit Check
 
-A minimal starter repo for building AI agents with live web access via [Tavily](https://tavily.com).
+Does my fence or deck need a permit? Checked against seattle.gov, with a verified
+quote and a link for every claim.
 
-Every example runs the same agent two ways: without web access, then with Tavily search and extract tools wired in. The whole point is to give you a clean base you can clone, run in two minutes, and fork into whatever you're building.
+Built for Seattle Build Day, track **City Hall Decoded**. `BRIEFING.md` is the
+controlling spec; `ARCHITECTURE.md` describes how it's built, `lock_sheet.md` is
+the Min 0-20 lock decision.
 
-## Setup (10 minutes)
-
-You need two keys and [uv](https://docs.astral.sh/uv/).
-
-1. **Claude API key:** create one in the [Anthropic Console](https://console.anthropic.com/) → `ANTHROPIC_API_KEY`. At a Build Day, claim your event credits first with the link your host shares, then create the key in that same Console organization.
-2. **Tavily API key:** sign up free at [app.tavily.com](https://app.tavily.com/) → `TAVILY_API_KEY`. At a Build Day, redeem the event code your host gives you for extra credits.
-3. **Claude Code + the Tavily plugin** (optional, recommended): inside a Claude Code session run `/plugin install tavily --marketplace tavily-ai/skills`.
-4. **Clone and install:**
-
-   ```bash
-   git clone https://github.com/lakshyaag-tavily/tavily-hackathon-starter
-   cd tavily-hackathon-starter
-   uv sync
-   cp .env.example .env    # paste both keys
-   ```
-
-5. **Smoke test:** you should see a cited answer.
-
-   ```bash
-   uv run quickstart/claude.py "What shipped in AI this week?"
-   ```
-
-No Claude credits yet? One working key per team is enough: pair with a teammate and tell your host.
-
-`quickstart/claude.py`, the Deep Agents script and the notebook all run on Claude with just those two keys. Prefer [Nebius Token Factory](https://tokenfactory.nebius.com/)? Add `NEBIUS_API_KEY` and use `quickstart/agent.py` (Nebius only) or `--provider nebius`.
-
-## Where to start
-
-| Folder / File | What's inside | Best for |
-|---|---|---|
-| [`quickstart/`](quickstart/) | Plain Python tool-calling loops using `anthropic` (`claude.py`) or `openai` on Nebius (`agent.py`) + `tavily-python` | Dropping into FastAPI, Slack/Discord bots, or custom scripts without an agent framework |
-| [`langchain-deepagents/`](langchain-deepagents/) | Interactive Jupyter notebook (`tavily_agent.ipynb`) and CLI script (`agent.py`) built on [LangChain Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) | Multi-step planning, sub-agents, and live walkthroughs |
-| [`IDEAS.md`](IDEAS.md) | The Build Day challenge, three tracks with problem areas, and 6 API examples | Picking a track and scaffolding fast with your coding agent |
-
-More to try once `.env` is ready:
+## Setup
 
 ```bash
-# Claude + Tavily: the same question without web, then with Tavily
-uv run quickstart/claude.py --compare
-
-# LangChain Deep Agents on Claude (multi-step planning)
-uv run langchain-deepagents/agent.py
-uv run jupyter lab langchain-deepagents/tavily_agent.ipynb
-
-# Nebius Token Factory + Tavily (needs NEBIUS_API_KEY)
-uv run quickstart/agent.py --compare
+uv sync
+cp .env.example .env   # add TAVILY_API_KEY and ANTHROPIC_API_KEY
+uv run pytest test_rules.py -q
+uv run streamlit run app.py
 ```
 
-## Using Tavily in your coding agent
+`.streamlit/config.toml` binds the server to `localhost` only.
 
-This repo ships with [`.agents/skills/`](.agents/skills/), [`.mcp.json`](.mcp.json), [`AGENTS.md`](AGENTS.md), and [`CLAUDE.md`](CLAUDE.md), so coding agents already have Tavily SDK docs and MCP config when you open the project.
+## What's live, cached, and simulated
 
-If you want Tavily set up globally across your coding agents (Claude Code, Cursor, Codex):
+- **Nothing is simulated.** Every search and extract call hits real seattle.gov
+  pages through Tavily; every synthesis call hits the real Claude API.
+- **Live** is the normal path: a card labeled with no "cached" note came from a
+  real run just now.
+- **Cached** only happens if a Tavily or Claude call fails mid-run. The app then
+  replays a successful run saved earlier **today** for the identical input
+  (project, size, area answer) and labels the card `cached (<original time>)`.
+  If no matching fixture from today exists, it shows the refusal card
+  (`CHECK WITH THE CITY`) instead — never a traceback, never an invented answer.
+- Fixtures live in `fixtures/` (git-ignored — they hold scraped seattle.gov
+  text, which stays local rather than republished in this repo).
 
-```bash
-npx @tavily/cli init
+## How it decides
 
-# On a remote/SSH VM without a local browser (use SSH port forwarding or set TAVILY_API_KEY):
-npx @tavily/cli init --no-browser
-```
+1. Three seattle.gov-only searches, ranked and deduped, top 3 extracted.
+2. Claude sees only that extracted text (no tools, no outside knowledge) and
+   proposes a verdict with ranked, quoted claims.
+3. Code — not the model — verifies every quote exists verbatim inside a single
+   extracted chunk (never spanning a chunk boundary), then applies the rules:
+   - Size: fence over 6 ft, deck 18 in or more, or an unparseable size forces
+     `CHECK WITH THE CITY`.
+   - Area: answering "yes" or "not sure" to the critical-area question forces
+     `CHECK WITH THE CITY`.
+   - A `USUALLY NO PERMIT` verdict needs its **top** surviving claim to carry a
+     verified quote that actually contains an exemption phrase ("don't need a
+     permit", "do not need a permit", or "not require a permit"), from an
+     official source that names the project type.
+   - Any model verdict outside the three allowed values becomes
+     `CHECK WITH THE CITY`.
+   - Code can only move a verdict toward more caution
+     (`CHECK WITH THE CITY` > `PERMIT NEEDED` > `USUALLY NO PERMIT`), never away
+     from it.
+4. A source dated more than 2 years ago shows a warning on the card.
 
-**Using Claude Code?** You can also install the official plugin directly inside a session to get the skills, hosted MCP server, and session hook together:
+## Swapping to a different city or project type
 
-```text
-/plugin install tavily --marketplace tavily-ai/skills
-```
+Everything city/project-specific lives in `pipeline.py` (`ALLOWED_DOMAINS`,
+`SUPPORTED_PROJECTS`, the search angles) and `rules.py` (the size thresholds,
+the exemption phrases, the verdict enum). There's no separate `config.py` by
+design — the owner's own file list for this build kept it to `app.py`,
+`pipeline.py`, `rules.py`, `test_rules.py`, `cache.py`.
 
-Or from the Anthropic marketplace: `claude plugin install tavily@claude-plugins-official`.
+## Risk notice
 
-**Want just the skills (or ready-made workflows)?** Browse [skills.tavily.com](https://skills.tavily.com) or install from the CLI:
+This is decision support, not a permit determination. **Confirm with Seattle
+SDCI** before starting work. A verified quote proves the text exists in an
+official source — not that it's the only rule that applies to your specific
+property.
 
-```bash
-npx skills add tavily-ai/skills -y
-npx skills add tavily-ai/official-workflows --skill tavily-competitor-analysis -y
-```
+## Credit
 
-## License
-
-[MIT](LICENSE)
+Started from the official Tavily Build Day starter
+([lakshyaag-tavily/tavily-hackathon-starter](https://github.com/lakshyaag-tavily/tavily-hackathon-starter),
+MIT), trimmed to 4 runtime dependencies (`anthropic`, `tavily-python`,
+`streamlit`, `python-dotenv`).
