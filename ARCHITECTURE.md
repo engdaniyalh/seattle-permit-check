@@ -1,7 +1,7 @@
 # Architecture Overview
 
 Seattle Permit Check: evidence-verified permit guidance for a Seattle homeowner or
-small contractor. Structure follows the [architecture.md template](https://architecture.md/).
+small contractor. 
 
 **Status:** Gates 1-3 complete, accessibility slice done, elevated-placement
 rule added, and all of it re-verified live (UI in a real browser, error/cache
@@ -13,6 +13,7 @@ not built. A claim here with no `[S]`/`[L]` marker is current and verified; see
 Section 9 for exactly what "verified" means.
 
 **Design invariants**
+
 1. The model proposes; code decides (`rules.decide`, `rules.py`).
 2. Code may only move a verdict toward more caution, never away from it.
    Caution order: `CHECK WITH THE CITY` > `PERMIT NEEDED` > `USUALLY NO PERMIT`.
@@ -86,6 +87,7 @@ import-linter; no CI gate enforces this.
 ```
 
 **Request flow, as coded (`pipeline.run`)**
+
 ```
 Request(project, size, area_answer, elevated_answer)
   -> if project not in {fence, deck}: CHECK immediately, no API calls         [S]
@@ -107,6 +109,7 @@ Request(project, size, area_answer, elevated_answer)
 ```
 
 **Live-verified this session** (not merely coded — actually run):
+
 - Fence 6ft/no/no: `USUALLY NO PERMIT`, 3 consecutive clean runs re-run after
   the elevated-placement rule was added, worst case 4.6s (4.6s, 4.4s, 4.2s),
   claims verified every time.
@@ -137,6 +140,7 @@ only has 3 clean-run data points so far, not 5.
 ## 3. Core Components
 
 ### 3.1. Frontend
+
 **Name:** Permit Check UI [S]
 **Description:** one Streamlit page. A demo-preset dropdown (outside the form,
 writing into the form widgets' own `session_state` keys via `on_change` — see
@@ -157,24 +161,28 @@ runs the pipeline and shows the card, source links are real clickable
 URLs), and the result survives an unrelated rerun (opening the expander)
 without disappearing.
 **Accessibility, live-verified:** verdict color is never the only signal (icon
+
 + word label); every input has a real accessible name (confirmed via an
-accessibility-tree snapshot, not just visual inspection); checks render as
-stacked `st.markdown` blocks, not a table; keyboard-only use works (natural
-DOM tab order, no disruptive `tabindex`, visible focus ring on the Check
-button, confirmed by screenshot); a simulated 200% zoom (400×406 viewport)
-reflows to one column with no clipped or overlapping text; quoted source text
-is never translated.
+  accessibility-tree snapshot, not just visual inspection); checks render as
+  stacked `st.markdown` blocks, not a table; keyboard-only use works (natural
+  DOM tab order, no disruptive `tabindex`, visible focus ring on the Check
+  button, confirmed by screenshot); a simulated 200% zoom (400×406 viewport)
+  reflows to one column with no clipped or overlapping text; quoted source text
+  is never translated.
 
 ### 3.2. Backend
+
 These are functions in one process, not network services.
 
 #### 3.2.1. Pipeline [S]
+
 `pipeline.run(Request) -> dict{card, sources, origin, queries}`, `origin` is
 `"live"` or `"cached"`. The whole live path is wrapped in one `try/except` that
 routes any Tavily or Claude exception to `cache.py`. No per-stage deadline
 beyond Claude's 20s timeout and extract's 4.0s timeout.
 
 #### 3.2.2. Retriever and ranker [S, inlined in pipeline.py]
+
 - **Search:** `search_depth="basic"`, `auto_parameters=False`, `max_results=5`,
   `chunks_per_source=3`, `include_domains=["seattle.gov"]`,
   `include_published_date=True`, `include_usage=True`. Three angle queries run
@@ -199,10 +207,10 @@ beyond Claude's 20s timeout and extract's 4.0s timeout.
   revision-date regex path remains untested against a real match.
 
 #### 3.2.3. Synthesizer [S]
+
 `claude-sonnet-5-5`, `max_tokens=4096`, `timeout=20.0`,
 `output_config={"effort": "low"}` — **the real parameter shape, confirmed live
-this session**: a top-level `effort` kwarg returns `400 Extra inputs are not
-permitted`; `output_config.effort` is accepted and returns `stop_reason=end_turn`.
+this session**: a top-level `effort` kwarg returns `400 Extra inputs are not permitted`; `output_config.effort` is accepted and returns `stop_reason=end_turn`.
 No `tools` parameter (the model cannot call Tavily or anything else). System
 prompt labels source text as data, not instructions. One retry on invalid JSON
 or `stop_reason == "max_tokens"`, else the pipeline falls through to a
@@ -214,6 +222,7 @@ gates did pass early, but Freeze's own task list (3 clean runs, docs, secret
 scan, commit) doesn't include it, so it stays as `[L]`. See Gap 4, Section 9.
 
 #### 3.2.4. Verifier and rules engine [S]
+
 Pure functions in `rules.py`, no network, 35 unit tests, all passing.
 **Quote check:** translate curly apostrophes/quotes to straight ones, strip
 markdown-ish characters, collapse whitespace, lowercase; require the quote
@@ -225,6 +234,7 @@ negative values, compound sizes ("5 ft 6 in"), and dimension pairs
 nonsense text — rather than guessing which number in a confusing string is
 the real one.
 **Rules, applied in order:**
+
 1. An out-of-enum model verdict is treated as `CHECK WITH THE CITY` before
    anything else runs.
 2. No surviving verified claim, the top claim dropped, or the project type
@@ -249,6 +259,7 @@ the real one.
    model's original proposed verdict.
 
 #### 3.2.5. Cache and run log [S cache, L run log]
+
 `cache.py`: `fixtures/<sha256(project|size|area|elevated_answer)>.json`,
 written only on a successful (non-error) live run, read back only when (a) a
 Tavily/Claude error occurs in the current request and (b) a fixture exists for
@@ -258,6 +269,7 @@ were deleted rather than left as orphaned, unreachable files. No run log
 (`runlog.py`) exists — no per-request JSONL of timings/credits/stop-reasons.
 
 ### 3.3. Data contracts [S]
+
 ```python
 Request  { project: str, size: str, area_answer: "yes"|"no"|"not sure",
            elevated_answer: "yes"|"no"|"not sure" }
@@ -269,10 +281,12 @@ Claim    { text (<=200 chars enforced in code; the 12-word limit from
 Proposal { verdict, claims: list[Claim], next_action, project_type_supported: bool }
 Card     { verdict, next_action, claims: list[VerifiedClaim], override_reason: str | None }
 ```
+
 `origin` (`"live"`/`"cached"`) and `cached_at` live as sibling keys in the dict
 `pipeline.run()` returns, not on `Card` itself.
 
 ## 4. Data Stores
+
 **Fixture store only** [S]: JSON files in `fixtures/` (git-ignored), one per
 distinct normalized input, overwritten on each new successful live run for
 that input. No database, no run log. **[L]** a run log for latency/credit
@@ -280,10 +294,12 @@ evidence across many runs — BRIEFING.md's "worst of 5" currently has 3 data
 points, gathered by hand this session, not logged automatically.
 
 ## 5. External Integrations / APIs
-| Service | Purpose | Method | Failure handling |
-|---|---|---|---|
-| Tavily | Search (3 calls) + extract (1 call) | `tavily-python` 0.8.5 over REST | Search: any exception routes to the cache/CHECK fallback (Section 2). Extract: caught locally first, falls back to snippets; an extract exception that still propagates also reaches the outer fallback. |
-| Claude API | Evidence synthesis | `anthropic` 2.20.0 over REST, `timeout=20.0` | One retry on bad JSON/truncation inside `synthesize()`; any raised exception (timeout, rate limit, auth) reaches the outer cache/CHECK fallback. |
+
+
+| Service    | Purpose                             | Method                                       | Failure handling                                                                                                                                                                                         |
+| ------------ | ------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tavily     | Search (3 calls) + extract (1 call) | `tavily-python` 0.8.5 over REST              | Search: any exception routes to the cache/CHECK fallback (Section 2). Extract: caught locally first, falls back to snippets; an extract exception that still propagates also reaches the outer fallback. |
+| Claude API | Evidence synthesis                  | `anthropic` 2.20.0 over REST, `timeout=20.0` | One retry on bad JSON/truncation inside `synthesize()`; any raised exception (timeout, rate limit, auth) reaches the outer cache/CHECK fallback.                                                         |
 
 **Verified this session, live, across all testing:** roughly 10 live pipeline
 runs (4 demo cases, 3 clean Freeze runs, 2 forced-failure tests that still hit
@@ -292,6 +308,7 @@ runs) — no hard credit count was logged; BRIEFING.md estimates ~4 Tavily
 credits per live run.
 
 ## 6. Deployment & Infrastructure
+
 **Cloud provider:** none; runs on the laptop. **CI/CD:** none; no GitHub
 Actions workflow exists in this repo. **Monitoring:** none — no run log, no
 metrics beyond what this document records by hand. **Demo resilience:**
@@ -299,34 +316,39 @@ same-day fixture cache now exists and is proven live (Section 2); no recorded
 backup video yet, no hotspot test performed this session.
 
 ## 7. Security Considerations
+
 **Authentication:** both API keys read from `.env` via `python-dotenv`;
 confirmed `set` without ever displaying their values; confirmed git-ignored.
 **Authorization:** none; single local user, no login.
 **Encryption:** TLS to both APIs by virtue of the SDKs' default base URLs;
 local files are not encrypted by the app itself.
 
-| Threat | Control | Status |
-|---|---|---|
-| Prompt injection from seattle.gov page text | System prompt labels source text as data; no `tools` passed to Claude | [S], design-level; no adversarial test run against it |
-| Lookalike domain | `include_domains=["seattle.gov"]` restricts Tavily's search itself, plus an exact-hostname check in ranking and in the exemption rule | [S], verified live: every returned source this session was exactly `www.seattle.gov` |
-| Key leakage | `.env` git-ignored, values never printed; secret scan run on every commit this session, 0 findings outside `.env` itself | [S] |
-| Script/markdown injection in the UI | Streamlit's `st.markdown`/`st.write` default escaping; no `unsafe_allow_html` anywhere in `app.py`; source links rendered only when the URL starts with `https://` | [S] |
-| Unverified or weakly-evidenced model claim shown as fact | Quote-existence-within-one-chunk check, required exemption phrase + project-naming + official-host check on the top claim, caution-only verdict rules | [S], strengthened in Gate 2; still a phrase-match proxy, not semantic verification (Gap 5) |
-| App reachable from the local network during a demo | `.streamlit/config.toml` binds to `localhost` | [S], fixed this session (was a stated gap before Gate 1) |
-| Republishing scraped vendor text | `fixtures/` git-ignored | [S] |
+
+| Threat                                                   | Control                                                                                                                                                            | Status                                                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Prompt injection from seattle.gov page text              | System prompt labels source text as data; no `tools` passed to Claude                                                                                              | [S], design-level; no adversarial test run against it                                      |
+| Lookalike domain                                         | `include_domains=["seattle.gov"]` restricts Tavily's search itself, plus an exact-hostname check in ranking and in the exemption rule                              | [S], verified live: every returned source this session was exactly `www.seattle.gov`       |
+| Key leakage                                              | `.env` git-ignored, values never printed; secret scan run on every commit this session, 0 findings outside `.env` itself                                           | [S]                                                                                        |
+| Script/markdown injection in the UI                      | Streamlit's `st.markdown`/`st.write` default escaping; no `unsafe_allow_html` anywhere in `app.py`; source links rendered only when the URL starts with `https://` | [S]                                                                                        |
+| Unverified or weakly-evidenced model claim shown as fact | Quote-existence-within-one-chunk check, required exemption phrase + project-naming + official-host check on the top claim, caution-only verdict rules              | [S], strengthened in Gate 2; still a phrase-match proxy, not semantic verification (Gap 5) |
+| App reachable from the local network during a demo       | `.streamlit/config.toml` binds to `localhost`                                                                                                                      | [S], fixed this session (was a stated gap before Gate 1)                                   |
+| Republishing scraped vendor text                         | `fixtures/` git-ignored                                                                                                                                            | [S]                                                                                        |
 
 A verified quote can still be irrelevant to the specific property or
 situation. The footer — "Decision support only. Confirm with SDCI." — is the
 actual safety control for that residual risk, not a technical one.
 
 ## 8. Development & Testing Environment
+
 **Local setup:**
+
 ```
 uv sync
 cp .env.example .env   # add TAVILY_API_KEY, ANTHROPIC_API_KEY
 uv run pytest test_rules.py -q
 uv run streamlit run app.py
 ```
+
 **Testing:** `pytest`, 35 tests, all in `test_rules.py`, all pure (no network),
 all passing. **`pipeline.py` and `cache.py` still have no automated test** —
 their correctness is demonstrated by the live runs recorded in this document
@@ -334,6 +356,7 @@ and `checklist.md`, not by a `tests/test_pipeline.py` with replayed fixtures.
 **Code quality:** no linter configured.
 
 ## 9. Honesty check — gaps and unverified claims, listed deliberately
+
 Updated from Slice 1's version. Items resolved this session are marked
 **RESOLVED**; the rest are real, current gaps.
 
@@ -398,6 +421,7 @@ whose output appears in this conversation (the live pipeline runs, the test
 runs, the secret scans, the git/browser checks).
 
 ## 10. Project Identification
+
 **Project name:** Seattle Permit Check
 **Track:** City Hall Decoded (Seattle Build Day)
 **Repository URL:** [github.com/engdaniyalh/seattle-permit-check](https://github.com/engdaniyalh/seattle-permit-check)
@@ -409,9 +433,11 @@ Gate 1 has been approved individually, per the owner's standing instruction.)
 **Date of last update:** 2026-12-12
 
 ## 11. Glossary / Acronyms
+
 - **API:** application programming interface.
 - **Caution order:** the fixed ranking `CHECK WITH THE CITY` > `PERMIT NEEDED`
   > `USUALLY NO PERMIT`; code may only move a verdict up this order.
+  >
 - **Chunk marker:** the literal `" [...] "` string Tavily's real `extract()`
   response uses to join sections — confirmed by inspecting a live response.
 - **Fixture:** a stored run used for same-day offline replay.
