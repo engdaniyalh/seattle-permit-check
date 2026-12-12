@@ -3,8 +3,9 @@
 Seattle Permit Check: evidence-verified permit guidance for a Seattle homeowner or
 small contractor. Structure follows the [architecture.md template](https://architecture.md/).
 
-**Status:** Gates 1-3 complete and live-verified (UI in a real browser, error/cache
-fallback, 4 demo inputs, 3 consecutive clean runs). Freeze in progress.
+**Status:** Gates 1-3 complete, accessibility slice done, elevated-placement
+rule added, and all of it re-verified live (UI in a real browser, error/cache
+fallback, 5 demo inputs, 3 consecutive clean runs). Freeze (second pass).
 **Precedence:** `BRIEFING.md` controls the sprint (scope, clock, cut rules, verdict
 rules). This file describes how the software is built, and lags the code — update
 it when the code changes, not before. **[S]** = built this sprint. **[L]** = later,
@@ -29,11 +30,11 @@ Actual layout, `wc -l`'d this session:
 
 ```
 seattle-permit-check/
-├── app.py            # [S] Streamlit UI only; no business logic — 136 lines
-├── pipeline.py        # [S] search, rank, extract, Claude call, error/cache fallback — 256 lines
-├── rules.py            # [S] pure quote verification + verdict rules, no network — 192 lines
-├── cache.py             # [S] fixture save/replay, no network — 72 lines
-├── test_rules.py      # [S] 23 unit tests, no network — 212 lines, all passing
+├── app.py            # [S] Streamlit UI only; no business logic — 156 lines
+├── pipeline.py        # [S] search, rank, extract, Claude call, error/cache fallback — 259 lines
+├── rules.py            # [S] pure quote verification + verdict rules, no network — 218 lines
+├── cache.py             # [S] fixture save/replay, no network — 81 lines
+├── test_rules.py      # [S] 35 unit tests, no network — 276 lines, all passing
 ├── BRIEFING.md         # owner's controlling spec for this challenge
 ├── lock_sheet.md       # Min 0-20 lock decision, score (15/16), run-time evidence
 ├── README.md           # setup, live/cached labeling, decision rules, risk notice
@@ -86,7 +87,7 @@ import-linter; no CI gate enforces this.
 
 **Request flow, as coded (`pipeline.run`)**
 ```
-Request(project, size, area_answer)
+Request(project, size, area_answer, elevated_answer)
   -> if project not in {fence, deck}: CHECK immediately, no API calls         [S]
   -> try:
        SEARCH   3 angle queries, parallel, include_domains=["seattle.gov"]    [S]
@@ -106,23 +107,31 @@ Request(project, size, area_answer)
 ```
 
 **Live-verified this session** (not merely coded — actually run):
-- Fence 6ft/no: `USUALLY NO PERMIT`, 3 consecutive clean runs, worst case 5.23s,
-  4/4 claims verified every time.
-- Deck 30in/no: `PERMIT NEEDED`.
-- Fence 6ft/not-sure: `CHECK WITH THE CITY` (area-answer override).
+- Fence 6ft/no/no: `USUALLY NO PERMIT`, 3 consecutive clean runs re-run after
+  the elevated-placement rule was added, worst case 4.6s (4.6s, 4.4s, 4.2s),
+  claims verified every time.
+- Deck 30in/no/no: `PERMIT NEEDED`.
+- Fence 6ft/not-sure/no: `CHECK WITH THE CITY` (area-answer override).
+- Deck 12in/no/yes (on a roof): the live run's own retrieved evidence named
+  roof decks directly as needing a permit, so the model proposed
+  `PERMIT NEEDED` itself — the elevated-placement override (which only fires
+  on a `USUALLY NO PERMIT` proposal) never needed to act here. Confirms the
+  new input changes which sources get weighed, not just a rule parameter.
 - "Build a helipad": `CHECK WITH THE CITY`, 0 claims, **0.00s elapsed — zero API
   calls**, confirmed.
 - A forced Tavily failure with a same-day fixture present: replays the cached
   card correctly, `origin=cached`, original `saved_at` shown.
 - A forced Tavily failure with no matching fixture: falls through to a CHECK
   card, no exception reached the caller.
-- An error-path CHECK card is never written to `fixtures/` — fixture count
-  stayed at 3 across both forced-failure tests above.
+- An error-path CHECK card is never written to `fixtures/`.
+- `parse_size` edge cases run live via `uv run pytest`, not just reasoned
+  about: `"0"`, `"-3 ft"`, `"5 ft 6 in"`, `"10 x 12 ft"` all return `None`
+  (ambiguous) and all fall into the existing unparseable-size → CHECK path.
 
 **What is still not true of this flow, stated plainly:** total request latency
 has no enforced ceiling beyond the Claude call's 20s and the extract's 4.0s —
 nothing bounds the two Tavily search calls themselves or the full round trip.
-Measured totals this session ranged 3.8s-8.5s; BRIEFING.md's "worst of 5" column
+Measured totals this session ranged 3.4s-8.5s; BRIEFING.md's "worst of 5" column
 only has 3 clean-run data points so far, not 5.
 
 ## 3. Core Components
@@ -132,10 +141,11 @@ only has 3 clean-run data points so far, not 5.
 **Description:** one Streamlit page. A demo-preset dropdown (outside the form,
 writing into the form widgets' own `session_state` keys via `on_change` — see
 the code comment in `app.py` for why: a widget's `value=` argument is only
-honored on first render), a form (project type, size, critical-area answer), a
-verdict heading, a next-action line, per-claim quote/source cards with real
-`<a href="https://...">` links, a stale-source (>2yr) warning, a raw
-queries/sources expander, a fixed footer.
+honored on first render), a form (project type, size, critical-area answer,
+elevated-placement answer), a verdict heading (icon + plain-English label), a
+next-action line, per-claim quote/source cards with real
+`<a href="https://...">` links using short descriptive text, a stale-source
+(>2yr) warning, a raw queries/sources expander, a fixed footer.
 **Technologies:** Python 3.11+ (tested on 3.14.5), Streamlit ≥1.40 (installed:
 1.68.0).
 **Deployment:** local only, bound to `localhost` via `.streamlit/config.toml`.
@@ -143,8 +153,17 @@ queries/sources expander, a fixed footer.
 correctly populates the form (after fixing a real bug — the presets silently
 failed to apply before the `session_state` + `on_change` fix), the Check button
 runs the pipeline and shows the card, source links are real clickable
-`https://` anchors (confirmed via DOM query), and the result survives an
-unrelated rerun (opening the expander) without disappearing.
+`https://` anchors (confirmed via DOM query) with descriptive text (not raw
+URLs), and the result survives an unrelated rerun (opening the expander)
+without disappearing.
+**Accessibility, live-verified:** verdict color is never the only signal (icon
++ word label); every input has a real accessible name (confirmed via an
+accessibility-tree snapshot, not just visual inspection); checks render as
+stacked `st.markdown` blocks, not a table; keyboard-only use works (natural
+DOM tab order, no disruptive `tabindex`, visible focus ring on the Check
+button, confirmed by screenshot); a simulated 200% zoom (400×406 viewport)
+reflows to one column with no clipped or overlapping text; quoted source text
+is never translated.
 
 ### 3.2. Backend
 These are functions in one process, not network services.
@@ -195,12 +214,17 @@ gates did pass early, but Freeze's own task list (3 clean runs, docs, secret
 scan, commit) doesn't include it, so it stays as `[L]`. See Gap 4, Section 9.
 
 #### 3.2.4. Verifier and rules engine [S]
-Pure functions in `rules.py`, no network, 23 unit tests, all passing.
+Pure functions in `rules.py`, no network, 35 unit tests, all passing.
 **Quote check:** translate curly apostrophes/quotes to straight ones, strip
 markdown-ish characters, collapse whitespace, lowercase; require the quote
 (6+ words) as a normalized substring of **one chunk** of the cited source
 (never spanning the real `" [...] "` marker).
-**Rules, applied in order, exactly as the owner specified in Gate 2:**
+**Size parsing (`parse_size`):** a single `(number, unit)` match only. Zero,
+negative values, compound sizes ("5 ft 6 in"), and dimension pairs
+("10 x 12 ft") all return `None` — the same "unparseable" value used for
+nonsense text — rather than guessing which number in a confusing string is
+the real one.
+**Rules, applied in order:**
 1. An out-of-enum model verdict is treated as `CHECK WITH THE CITY` before
    anything else runs.
 2. No surviving verified claim, the top claim dropped, or the project type
@@ -208,7 +232,12 @@ markdown-ish characters, collapse whitespace, lowercase; require the quote
 3. Size threshold: fence size parses to more than 6 ft, deck parses to 18 in
    or more, or the size string doesn't parse at all → `CHECK WITH THE CITY`.
 4. Area answer "yes" or "not sure" → `CHECK WITH THE CITY`.
-5. `USUALLY NO PERMIT` requires its **top** surviving claim to have
+5. Elevated-placement answer (roof, over a basement/other story, or on a
+   retaining wall or bulkhead) "yes" or "not sure" → `CHECK WITH THE CITY`,
+   independent of and in addition to the size and area rules — added this
+   pass, same pattern as rule 4, tested with a 12 in deck (under the deck size
+   threshold) that is still forced to CHECK because it's on a roof.
+6. `USUALLY NO PERMIT` requires its **top** surviving claim to have
    `states_exemption=True` (model-reported), come from a `seattle.gov` host,
    from a source whose text names the project type, **and** have a quote
    containing one of `"don't need a permit"`, `"do not need a permit"`,
@@ -216,19 +245,22 @@ markdown-ish characters, collapse whitespace, lowercase; require the quote
    tighter than Slice 1's version but is still ultimately a phrase-match proxy,
    not a semantic verification that the quote means what the model claims —
    stated honestly in Gap 5, Section 9.
-6. Final guard: the decided verdict can never be less cautious than the
+7. Final guard: the decided verdict can never be less cautious than the
    model's original proposed verdict.
 
 #### 3.2.5. Cache and run log [S cache, L run log]
-`cache.py`: `fixtures/<sha256(project|size|area)>.json`, written only on a
-successful (non-error) live run, read back only when (a) a Tavily/Claude error
-occurs in the current request and (b) a fixture exists for the identical input
-**saved today** (UTC date match). No run log (`runlog.py`) exists — no
-per-request JSONL of timings/credits/stop-reasons.
+`cache.py`: `fixtures/<sha256(project|size|area|elevated_answer)>.json`,
+written only on a successful (non-error) live run, read back only when (a) a
+Tavily/Claude error occurs in the current request and (b) a fixture exists for
+the identical input **saved today** (UTC date match). The cache key picked up
+`elevated_answer` this pass; the 3 fixtures saved under the old 3-field key
+were deleted rather than left as orphaned, unreachable files. No run log
+(`runlog.py`) exists — no per-request JSONL of timings/credits/stop-reasons.
 
 ### 3.3. Data contracts [S]
 ```python
-Request  { project: str, size: str, area_answer: "yes"|"no"|"not sure" }
+Request  { project: str, size: str, area_answer: "yes"|"no"|"not sure",
+           elevated_answer: "yes"|"no"|"not sure" }
 Source   { id, url, host, text, mode: "extract"|"snippet",
            date: str | None, date_type: "revision"|"published"|"undated" }
 Claim    { text (<=200 chars enforced in code; the 12-word limit from
@@ -295,7 +327,7 @@ cp .env.example .env   # add TAVILY_API_KEY, ANTHROPIC_API_KEY
 uv run pytest test_rules.py -q
 uv run streamlit run app.py
 ```
-**Testing:** `pytest`, 23 tests, all in `test_rules.py`, all pure (no network),
+**Testing:** `pytest`, 35 tests, all in `test_rules.py`, all pure (no network),
 all passing. **`pipeline.py` and `cache.py` still have no automated test** —
 their correctness is demonstrated by the live runs recorded in this document
 and `checklist.md`, not by a `tests/test_pipeline.py` with replayed fixtures.
@@ -326,21 +358,29 @@ Updated from Slice 1's version. Items resolved this session are marked
    (only a 200-character cap is) — left alone on the owner's explicit
    instruction not to add it unless gates pass early, and Freeze's own task
    list didn't include it either.
-7. **Improved, still partial:** 3 consecutive clean-run timings now exist
-   (4.55s-5.23s, fence case), plus several more data points from Gates 2-3
-   testing (3.79s-8.5s range). BRIEFING.md's "worst of 5" column has 3 of 5
-   data points, gathered by hand, not by an automated run log.
+7. **Improved, still partial:** 3 consecutive clean-run timings re-run after
+   the elevated-placement rule (4.2s-4.6s, fence case), plus several more data
+   points from earlier gates (3.4s-8.5s range). BRIEFING.md's "worst of 5"
+   column has 3 of 5 data points, gathered by hand, not by an automated run
+   log.
 8. ~~Streamlit UI not opened in a browser.~~ **RESOLVED** — full interactive
    browser test in Gate 1, including the preset-selection bug found and fixed
    as a direct result of that testing.
-9. **Still open:** no CI, no linter. Two commits now exist locally
-   (`f7ead07`, `7029342`) under the owner's own clean history (the upstream
-   starter's history was deliberately not carried over — see the Section 10
-   note). Pushing to GitHub happened once (Gate 1, owner-approved) and is
-   pending owner approval again for anything after that, per the owner's
-   standing instruction on git pushes.
+9. **Still open:** no CI, no linter. Commit history is local and sequential
+   (`f7ead07` → `7029342` → `3475bd5` → `e84aeb1` → `2347ed0`) under the
+   owner's own clean orphan history (the upstream starter's history was
+   deliberately not carried over — see the Section 10 note). GitHub currently
+   reflects `2347ed0`, owner-approved; anything after that is pending fresh
+   approval per the owner's standing instruction on git pushes.
 10. ~~Streamlit bind address not restricted.~~ **RESOLVED** —
     `.streamlit/config.toml` sets `address = "localhost"`.
+11. ~~Verdict shown by color alone; raw URLs as link text.~~ **RESOLVED** —
+    icon + word label on every verdict; descriptive link text
+    (`_descriptive_link_text`); keyboard and 200% zoom use verified live.
+12. ~~No handling for placement (roof/over-story/retaining wall) that can
+    override a size-based no-permit answer.~~ **RESOLVED** — the
+    elevated-placement question and its CHECK override, tested with a 12 in
+    deck on a roof that would otherwise pass the size gate.
 
 Everything **not** listed above and stated as fact in Sections 1-8 was either
 read directly from a file in this repo this session, or produced by a command
@@ -351,9 +391,10 @@ runs, the secret scans, the git/browser checks).
 **Project name:** Seattle Permit Check
 **Track:** City Hall Decoded (Seattle Build Day)
 **Repository URL:** [github.com/engdaniyalh/seattle-permit-check](https://github.com/engdaniyalh/seattle-permit-check)
-(public; pushed once at Gate 1 with explicit owner approval — a fresh orphan
-commit, not the upstream starter's shallow-clone history, which failed to push
-and wasn't wanted in a public repo anyway)
+(public; a fresh orphan commit, not the upstream starter's shallow-clone
+history, which failed to push and wasn't wanted in a public repo anyway.
+Currently at `2347ed0`, pushed with explicit owner approval; each push since
+Gate 1 has been approved individually, per the owner's standing instruction.)
 **Primary contact:** Daniyal
 **Date of last update:** 2026-12-12
 

@@ -18,7 +18,7 @@ Lock 10:15 · Build starts (implied, not stated) · E2E (fence) 11:15 · Depth-e
 **Lock score:** 15 / 16 (full breakdown: `python3` command run this turn). Only axis below 2: demo reliability — the 4 demo inputs are specified but none has been run live yet.
 **Decision: BUILD.** (12+ threshold met)
 
-**Worst of 3 clean runs (Freeze):** 5.23 s (limit 30 s) — fence 6ft/no, 3/3 `USUALLY NO PERMIT`, 4/4 claims verified each run.
+**Worst of 3 clean runs (Freeze, re-run after roof/over-story input added):** 4.6 s (limit 30 s) — fence 6ft/no/no, 3/3 `USUALLY NO PERMIT` (4.6s, 4.4s, 4.2s), claims verified each run.
 **Decider initials / time:** ______ (owner to fill)
 
 ## Pivot from Machine Verdict Card (ARCHITECTURE.md structure retained)

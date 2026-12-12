@@ -43,6 +43,9 @@ uv run streamlit run app.py
      `CHECK WITH THE CITY`.
    - Area: answering "yes" or "not sure" to the critical-area question forces
      `CHECK WITH THE CITY`.
+   - Elevated placement: answering "yes" or "not sure" to whether it's on a
+     roof, over a basement or other story, or on a retaining wall or bulkhead
+     forces `CHECK WITH THE CITY` — regardless of size.
    - A `USUALLY NO PERMIT` verdict needs its **top** surviving claim to carry a
      verified quote that actually contains an exemption phrase ("don't need a
      permit", "do not need a permit", or "not require a permit"), from an
@@ -53,6 +56,22 @@ uv run streamlit run app.py
      (`CHECK WITH THE CITY` > `PERMIT NEEDED` > `USUALLY NO PERMIT`), never away
      from it.
 4. A source dated more than 2 years ago shows a warning on the card.
+
+Size input is parsed strictly: `"0"`, negative values, compound sizes like
+`"5 ft 6 in"`, and dimension pairs like `"10 x 12 ft"` are all treated as
+unparseable and fall into the same `CHECK WITH THE CITY` path as any other
+size the app can't confidently read — never guessed at.
+
+## Accessibility
+
+- Verdicts show a plain-English label plus an icon (✅ / ⛔ / ⚠️) — color is
+  never the only signal.
+- Every input has a visible label.
+- Checks render as stacked text blocks (not a table), with short descriptive
+  link text (e.g. "seattle.gov: fences") instead of a raw URL.
+- Quoted source text is left exactly as seattle.gov wrote it — no translation.
+- Verified by keyboard-only navigation (natural tab order, visible focus
+  ring) and at 200% zoom (reflows to a single column, no clipped text).
 
 ## Swapping to a different city or project type
 
